@@ -9,6 +9,7 @@ Zero external dependencies. Fully offline. Drop identical copies at any entryway
 1. Process creation
 2. Network sockets (TCP/UDP)
 3. Privilege escalation (UID, capabilities, privileged binaries)
+4. Audit netlink (optional — activates only when kernel permits)
 
 ## Run
 ```bash
@@ -21,3 +22,4 @@ python3 clone.py
 - Local integrity-protected log
 - Identical clones think the same
 - Deterministic offline rules
+- Graceful fallback when audit netlink is restricted
