@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Snoop-Blocker Clone v0.5 — slim, offline, identical entryway agent.
+Snoop-Blocker Clone v0.6 — slim, offline, identical entryway agent.
 Zero external deps. Pure stdlib. Drop identical copies at any entryway.
 
 Entryways covered:
@@ -9,9 +9,9 @@ Entryways covered:
   3. Privilege escalation
   4. Audit netlink (optional — activates only when kernel allows)
 
-v0.5 changes:
-  - External policy.json (clones stay identical, rules tunable)
-  - Safer disrupt modes: log | freeze | kill  (default: freeze)
+v0.6 changes:
+  - systemd unit + install.sh / uninstall.sh
+  - Reversible live packaging
 """
 
 import os
@@ -380,7 +380,7 @@ class AuditNetlink:
 # ----------------------------------------------------------------------
 
 def main():
-    log("=== Snoop-Blocker Clone v0.5 started (slim offline mode) ===")
+    log("=== Snoop-Blocker Clone v0.6 started (slim offline mode) ===")
     log(f"PID of this clone: {os.getpid()}")
     log(f"Policy: disrupt_mode={POLICY['disrupt_mode']} interval={POLICY['check_interval']}s")
     log("Entryways: process + sockets + privilege + optional audit netlink")

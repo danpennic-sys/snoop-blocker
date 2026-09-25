@@ -25,12 +25,19 @@ python3 clone.py
 ```bash
 sudo ./install.sh
 ```
-This places the clone + policy in `/opt/snoop-blocker` and enables the systemd unit.
+Places clone + policy in `/opt/snoop-blocker` and enables the systemd unit.
 
 ```bash
-journalctl -u snoop-blocker -f     # live logs
+journalctl -u snoop-blocker -f
 systemctl status snoop-blocker
 ```
+
+## Uninstall (reversible)
+```bash
+sudo ./uninstall.sh
+```
+Stops service, removes unit and `/opt/snoop-blocker`, confirms no orphaned processes.  
+Source tree is left untouched.
 
 ## Policy
 Edit `policy.json` (same file on every clone).  
@@ -43,4 +50,4 @@ Clones stay identical; rules stay tunable.
 - Identical clones think the same
 - Deterministic offline rules
 - Graceful fallback when audit netlink is restricted
-- systemd packaging included
+- Reversible systemd packaging
