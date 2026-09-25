@@ -16,9 +16,20 @@ Zero external dependencies. Fully offline. Drop identical copies at any entryway
 - `freeze` — SIGSTOP (default, safe for live use)
 - `kill`   — SIGKILL
 
-## Run
+## Quick run
 ```bash
 python3 clone.py
+```
+
+## Install as service (live)
+```bash
+sudo ./install.sh
+```
+This places the clone + policy in `/opt/snoop-blocker` and enables the systemd unit.
+
+```bash
+journalctl -u snoop-blocker -f     # live logs
+systemctl status snoop-blocker
 ```
 
 ## Policy
@@ -32,3 +43,4 @@ Clones stay identical; rules stay tunable.
 - Identical clones think the same
 - Deterministic offline rules
 - Graceful fallback when audit netlink is restricted
+- systemd packaging included
