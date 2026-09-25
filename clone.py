@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Snoop-Blocker Clone v0.4 — slim, offline, identical entryway agent.
+Snoop-Blocker Clone v0.5 — slim, offline, identical entryway agent.
 Zero external deps. Pure stdlib. Drop identical copies at any entryway.
 
 Entryways covered:
@@ -8,11 +8,16 @@ Entryways covered:
   2. Network sockets (TCP/UDP)
   3. Privilege escalation
   4. Audit netlink (optional — activates only when kernel allows)
+
+v0.5 changes:
+  - External policy.json (clones stay identical, rules tunable)
+  - Safer disrupt modes: log | freeze | kill  (default: freeze)
 """
 
 import os
 import sys
 import time
+import json
 import hashlib
 import signal
 import socket
@@ -22,44 +27,66 @@ from pathlib import Path
 from datetime import datetime, timezone
 from collections import defaultdict
 
-# === CONFIG (same for every clone) ===
+# === Paths (same for every clone) ===
+BASE_DIR = Path(__file__).resolve().parent
+POLICY_FILE = BASE_DIR / "policy.json"
 LOG_FILE = Path("/tmp/snoop-blocker.log")
 STATE_FILE = Path("/tmp/snoop-blocker.state")
-CHECK_INTERVAL = 1.5
-KILL_ENABLED = True
-MAX_NEW_PROCS_PER_CYCLE = 12
-MAX_NEW_SOCKETS_PER_CYCLE = 20
-SUSPICIOUS_CMDS = {
-    "nmap", "masscan", "zmap", "hydra", "medusa",
-    "sqlmap", "nikto", "dirb", "gobuster", "ffuf",
-    "tcpdump", "wireshark", "tshark", "strace",
-    "ltrace", "gdb", "radare2", "r2", "objdump",
-}
-SUSPICIOUS_PORTS = {22, 23, 445, 3389, 5900, 6379, 27017}
-MAX_OUTBOUND_PER_PID = 8
 
-# Privilege-escalation state
-_prev_priv = {}
-
-_PRIV_BINARIES = {
-    "/usr/bin/sudo", "/bin/su", "/usr/bin/passwd", "/bin/mount",
-    "/usr/bin/chsh", "/usr/sbin/useradd", "/usr/sbin/usermod",
-    "/usr/sbin/userdel",
+# Defaults (overridden by policy.json)
+DEFAULTS = {
+    "check_interval": 1.5,
+    "disrupt_mode": "freeze",          # log | freeze | kill
+    "max_new_procs_per_cycle": 12,
+    "max_new_sockets_per_cycle": 20,
+    "max_outbound_per_pid": 8,
+    "suspicious_cmds": [
+        "nmap", "masscan", "zmap", "hydra", "medusa",
+        "sqlmap", "nikto", "dirb", "gobuster", "ffuf",
+        "tcpdump", "wireshark", "tshark", "strace",
+        "ltrace", "gdb", "radare2", "r2", "objdump",
+    ],
+    "suspicious_ports": [22, 23, 445, 3389, 5900, 6379, 27017],
+    "priv_binaries": [
+        "/usr/bin/sudo", "/bin/su", "/usr/bin/passwd", "/bin/mount",
+        "/usr/bin/chsh", "/usr/sbin/useradd", "/usr/sbin/usermod",
+        "/usr/sbin/userdel",
+    ],
 }
 
 _HIGH_RISK_CAPS = {8, 12, 13, 16, 17, 19, 21, 25}
+_prev_priv = {}
 
 # Audit netlink constants
 AF_NETLINK = 16
 NETLINK_AUDIT = 9
 AUDIT_GET = 1000
 AUDIT_SET = 1001
-AUDIT_LIST_RULES = 1005
-AUDIT_ADD_RULE = 1011
 NLM_F_REQUEST = 1
 NLM_F_ACK = 4
 NLMSG_ERROR = 2
 AUDIT_STATUS_ENABLED = 0x0001
+
+def load_policy():
+    """Load policy.json. Falls back to defaults if missing/invalid."""
+    cfg = dict(DEFAULTS)
+    if POLICY_FILE.exists():
+        try:
+            data = json.loads(POLICY_FILE.read_text())
+            cfg.update(data)
+        except Exception as e:
+            print(f"policy load failed, using defaults: {e}", flush=True)
+    # Normalize
+    cfg["suspicious_cmds"] = set(cfg.get("suspicious_cmds", []))
+    cfg["suspicious_ports"] = set(cfg.get("suspicious_ports", []))
+    cfg["priv_binaries"] = set(cfg.get("priv_binaries", []))
+    mode = str(cfg.get("disrupt_mode", "freeze")).lower()
+    if mode not in ("log", "freeze", "kill"):
+        mode = "freeze"
+    cfg["disrupt_mode"] = mode
+    return cfg
+
+POLICY = load_policy()
 
 def log(msg: str, level: str = "INFO"):
     ts = datetime.now(timezone.utc).isoformat()
@@ -73,7 +100,7 @@ def log(msg: str, level: str = "INFO"):
     STATE_FILE.write_text(h.hexdigest())
 
 # ----------------------------------------------------------------------
-# Core helpers (process / socket / priv)
+# Core helpers
 # ----------------------------------------------------------------------
 
 def get_procs():
@@ -147,7 +174,7 @@ def inode_to_pid():
 
 def is_suspicious_proc(comm: str, cmdline: str) -> str | None:
     lower_cmd = (comm + " " + cmdline).lower()
-    for bad in SUSPICIOUS_CMDS:
+    for bad in POLICY["suspicious_cmds"]:
         if bad in lower_cmd:
             return f"matched rulebook term: {bad}"
     if cmdline.count("-") > 8 and len(cmdline) > 120:
@@ -155,17 +182,31 @@ def is_suspicious_proc(comm: str, cmdline: str) -> str | None:
     return None
 
 def is_suspicious_socket(lip, lport, rip, rport, state, proto) -> str | None:
-    if state == "0A" and lport in SUSPICIOUS_PORTS:
+    if state == "0A" and lport in POLICY["suspicious_ports"]:
         return f"listening on sensitive port {lport}"
-    if rport in SUSPICIOUS_PORTS and rip not in ("0.0.0.0", "127.0.0.1", "::"):
+    if rport in POLICY["suspicious_ports"] and rip not in ("0.0.0.0", "127.0.0.1", "::"):
         return f"outbound to sensitive port {rport}"
     return None
 
 def disrupt(pid: int, reason: str):
-    log(f"DISRUPT pid={pid} reason={reason}", "ALERT")
-    if not KILL_ENABLED:
-        log(f"KILL_ENABLED=False — would have killed {pid}", "WARN")
+    """Safer disrupt: log | freeze | kill (controlled by policy)"""
+    mode = POLICY["disrupt_mode"]
+    log(f"DISRUPT pid={pid} mode={mode} reason={reason}", "ALERT")
+
+    if mode == "log":
         return
+
+    if mode == "freeze":
+        try:
+            os.kill(pid, signal.SIGSTOP)
+            log(f"FROZEN pid={pid} (SIGSTOP)", "ALERT")
+        except ProcessLookupError:
+            log(f"pid={pid} already gone", "INFO")
+        except PermissionError:
+            log(f"no permission to freeze pid={pid}", "WARN")
+        return
+
+    # mode == "kill"
     try:
         os.kill(pid, signal.SIGKILL)
         log(f"KILLED pid={pid}", "ALERT")
@@ -234,7 +275,7 @@ def scan_priv_escalation(all_pids: set, ppid_lookup: dict):
             parent = _prev_priv.get(ppid)
             if parent and parent["uid_eff"] != 0:
                 escalated, rule_id = True, "PE_PARENT_ROOT"
-        elif exe_path in _PRIV_BINARIES and uid_curr != 0:
+        elif exe_path in POLICY["priv_binaries"] and uid_curr != 0:
             escalated, rule_id = True, "PE_PRIV_BIN"
 
         if escalated and rule_id:
@@ -254,43 +295,28 @@ def scan_priv_escalation(all_pids: set, ppid_lookup: dict):
         _prev_priv.pop(p, None)
 
 # ----------------------------------------------------------------------
-# Optional Audit Netlink entryway
+# Optional Audit Netlink
 # ----------------------------------------------------------------------
 
 class AuditNetlink:
-    """
-    Optional high-fidelity entryway.
-    Activates only when the kernel permits full audit control.
-    Falls back silently when restricted (containers, hardened kernels).
-    """
-
     def __init__(self):
         self.sock = None
         self.active = False
         self._seq = 1
 
     def try_activate(self) -> bool:
-        """Attempt to open + enable audit. Returns True if fully usable."""
         try:
             self.sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_AUDIT)
             self.sock.bind((0, 0))
             self.sock.setblocking(False)
-
-            # Probe with AUDIT_GET
             if not self._send_cmd(AUDIT_GET):
                 self._cleanup()
                 return False
-
-            # Try to enable auditing
-            # audit_status: mask + enabled
             status = struct.pack("II", AUDIT_STATUS_ENABLED, 1)
             if not self._send_cmd(AUDIT_SET, status, ack=True):
-                # Enable failed — still usable for listening if already on
                 log("Audit netlink: open OK but enable denied (restricted environment)", "WARN")
-                self.active = False
                 self._cleanup()
                 return False
-
             self.active = True
             log("Audit netlink: ACTIVE (high-fidelity entryway enabled)", "INFO")
             return True
@@ -307,7 +333,6 @@ class AuditNetlink:
         self._seq += 1
         try:
             self.sock.send(hdr + payload)
-            # Non-blocking wait for reply
             ready, _, _ = select.select([self.sock], [], [], 0.5)
             if not ready:
                 return False
@@ -323,7 +348,6 @@ class AuditNetlink:
             return False
 
     def poll_events(self) -> list:
-        """Drain any pending audit events. Returns list of raw messages."""
         if not self.active or not self.sock:
             return []
         events = []
@@ -356,14 +380,13 @@ class AuditNetlink:
 # ----------------------------------------------------------------------
 
 def main():
-    log("=== Snoop-Blocker Clone v0.4 started (slim offline mode) ===")
+    log("=== Snoop-Blocker Clone v0.5 started (slim offline mode) ===")
     log(f"PID of this clone: {os.getpid()}")
+    log(f"Policy: disrupt_mode={POLICY['disrupt_mode']} interval={POLICY['check_interval']}s")
     log("Entryways: process + sockets + privilege + optional audit netlink")
 
-    # Attempt optional high-fidelity entryway
     audit = AuditNetlink()
-    audit_ok = audit.try_activate()
-    if not audit_ok:
+    if not audit.try_activate():
         log("Running in pure /proc fallback mode (still fully functional)", "INFO")
 
     known_procs = get_procs()
@@ -372,12 +395,12 @@ def main():
 
     try:
         while True:
-            time.sleep(CHECK_INTERVAL)
+            time.sleep(POLICY["check_interval"])
 
-            # --- 1. Process entryway ---
+            # 1. Process entryway
             current_procs = get_procs()
             new_pids = set(current_procs) - set(known_procs)
-            if len(new_pids) > MAX_NEW_PROCS_PER_CYCLE:
+            if len(new_pids) > POLICY["max_new_procs_per_cycle"]:
                 log(f"Burst of new processes: {len(new_pids)}", "WARN")
 
             ppid_lookup = {}
@@ -391,10 +414,10 @@ def main():
                     else:
                         log(f"new process pid={pid} comm={comm}", "DEBUG")
 
-            # --- 2. Socket entryway ---
+            # 2. Socket entryway
             current_socks = get_sockets()
             new_socks = current_socks - known_socks
-            if len(new_socks) > MAX_NEW_SOCKETS_PER_CYCLE:
+            if len(new_socks) > POLICY["max_new_sockets_per_cycle"]:
                 log(f"Burst of new sockets: {len(new_socks)}", "WARN")
 
             inode_map = inode_to_pid() if new_socks else {}
@@ -411,21 +434,17 @@ def main():
                     outbound_count[pid] += 1
 
             for pid, count in outbound_count.items():
-                if count >= MAX_OUTBOUND_PER_PID:
+                if count >= POLICY["max_outbound_per_pid"]:
                     log(f"High outbound volume pid={pid} count={count}", "ALERT")
                     disrupt(pid, f"excessive outbound sockets ({count})")
 
-            # --- 3. Privilege-escalation entryway ---
+            # 3. Privilege-escalation entryway
             scan_priv_escalation(set(current_procs.keys()), ppid_lookup)
 
-            # --- 4. Optional audit netlink entryway ---
+            # 4. Optional audit netlink
             if audit.active:
-                events = audit.poll_events()
-                for ev in events:
-                    # Minimal parse: just log that high-fidelity events are flowing
+                for ev in audit.poll_events():
                     log(f"[audit] received {len(ev)} byte event", "DEBUG")
-                    # Future: parse AUDIT_SYSCALL, AUDIT_EXECVE, AUDIT_SOCKADDR, etc.
-                    # and feed into the same disrupt() path
 
             known_procs = current_procs
             known_socks = current_socks

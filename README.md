@@ -11,13 +11,22 @@ Zero external dependencies. Fully offline. Drop identical copies at any entryway
 3. Privilege escalation (UID, capabilities, privileged binaries)
 4. Audit netlink (optional — activates only when kernel permits)
 
+## Disrupt modes (policy controlled)
+- `log`    — detect and record only
+- `freeze` — SIGSTOP (default, safe for live use)
+- `kill`   — SIGKILL
+
 ## Run
 ```bash
 python3 clone.py
 ```
 
+## Policy
+Edit `policy.json` (same file on every clone).  
+Clones stay identical; rules stay tunable.
+
 ## Design
-- Single file
+- Single file + policy.json
 - Pure Python stdlib
 - Local integrity-protected log
 - Identical clones think the same
