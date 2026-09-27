@@ -1,9 +1,11 @@
-# Stage 3A — Open Ingest / Dump Reject (offline)
+# Stage 3A / 3B — Open Ingest / Dump Reject / Reprocess (offline)
 
 ```
 input → identify → hash → classify → accept | reject | unknown
                                          ↓
-                               REJECT/UNKNOWN RECORD (preserved)
+                               RECORD PRESERVED (json + raw)
+                                         ↓
+                         reprocess.py  (no second cast)
 ```
 
 ## Guardrails
@@ -20,11 +22,22 @@ input → identify → hash → classify → accept | reject | unknown
 | reject | Deliberately kept out — record preserved |
 | unknown | Not understood — existence + evidence preserved |
 
-## Run
+## Stage 3A — Ingest
 ```bash
 python3 cast_net.py fixtures/
 ls records/accepted records/rejected records/unknown
 ```
 
-## Reprocess later
-Rejected/unknown pools stay on disk. When a new adapter exists, point `cast_net.py` at `records/rejected` or `records/unknown` raw sidecars (or re-ingest originals) without casting the net again.
+## Stage 3B — Reprocess preserved pool
+```bash
+python3 reprocess.py
+# reads records/*/*.raw + metadata
+# re-classifies with current rules
+# writes records/reprocess/latest_report.json
+```
+
+No second cast. Hash integrity checked. Decision changes surface when classifier capability expands.
+
+## Proof shape
+- First reprocess with unchanged rules → `changed: 0`, all `hash_ok`
+- After admitting a new kind in-memory → prior UNKNOWN can become ACCEPT without re-reading the net
