@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "description": "Conservative offline admission \u2014 capability expands only by explicit version bump",
+  "known_kinds": [
+    "policy_json",
+    "plain_text",
+    "rule_snippet"
+  ],
+  "reject_kinds": [
+    "executable",
+    "shell_script",
+    "binary",
+    "network_hint"
+  ]
+}

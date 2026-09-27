@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import cast_net
 from cast_net import (
     ACCEPTED_DIR,
     RECORDS,
@@ -26,11 +27,21 @@ from cast_net import (
     classify,
     content_hash,
     identify_kind,
-    identity_for,
+    load_admission,
 )
 
 ROOT = Path(__file__).resolve().parent
 REPROCESS_DIR = RECORDS / "reprocess"
+
+
+def refresh_admission():
+    """Reload versioned admission from disk so capability expansion is durable."""
+    known, reject, version = load_admission()
+    cast_net.KNOWN_KINDS = known
+    cast_net.REJECT_KINDS = reject
+    cast_net.ADMISSION_VERSION = version
+    return version
+
 
 
 @dataclass
@@ -108,6 +119,8 @@ def reprocess_one(meta_path: Path, raw_path: Path) -> ReprocessResult | None:
 
 
 def run(pools: list[Path] | None = None) -> dict:
+    version = refresh_admission()
+    print(f"Admission version: {version}")
     if pools is None:
         pools = [REJECTED_DIR, UNKNOWN_DIR, ACCEPTED_DIR]
 

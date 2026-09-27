@@ -27,22 +27,25 @@ RECORDS = ROOT / "records"
 ACCEPTED_DIR = RECORDS / "accepted"
 REJECTED_DIR = RECORDS / "rejected"
 UNKNOWN_DIR = RECORDS / "unknown"
+ADMISSION_FILE = ROOT / "admission.json"
 
-# Conservative offline classifier: only these kinds are admitted to ACCEPT.
-# Everything else is REJECT or UNKNOWN — never vanish.
-KNOWN_KINDS = {
-    "policy_json",
-    "plain_text",
-    "rule_snippet",
-}
+# Defaults if admission.json missing (conservative)
+_DEFAULT_KNOWN = {"policy_json", "plain_text", "rule_snippet"}
+_DEFAULT_REJECT = {"executable", "shell_script", "binary", "network_hint"}
 
-# Explicit reject kinds (deliberately kept out of compile path)
-REJECT_KINDS = {
-    "executable",
-    "shell_script",
-    "binary",
-    "network_hint",
-}
+
+def load_admission() -> tuple[set[str], set[str], int]:
+    """Load versioned admission policy from disk. Compiler capability is explicit."""
+    if not ADMISSION_FILE.exists():
+        return set(_DEFAULT_KNOWN), set(_DEFAULT_REJECT), 0
+    data = json.loads(ADMISSION_FILE.read_text())
+    known = set(data.get("known_kinds", _DEFAULT_KNOWN))
+    reject = set(data.get("reject_kinds", _DEFAULT_REJECT))
+    version = int(data.get("version", 0))
+    return known, reject, version
+
+
+KNOWN_KINDS, REJECT_KINDS, ADMISSION_VERSION = load_admission()
 
 
 @dataclass
