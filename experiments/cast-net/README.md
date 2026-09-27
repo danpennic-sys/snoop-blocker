@@ -1,43 +1,41 @@
-# Stage 3A / 3B — Open Ingest / Dump Reject / Reprocess (offline)
+# Stage 3A / 3B / 3C — Cast-net compiler spine (offline)
 
 ```
 input → identify → hash → classify → accept | reject | unknown
                                          ↓
                                RECORD PRESERVED (json + raw)
                                          ↓
-                         reprocess.py  (no second cast)
+                         reprocess.py  (admission.json versioned)
+                                         ↓
+                    emit.py  (ACCEPT only → manifest, no execution)
 ```
 
 ## Guardrails
-- No execution of accepted content
+- No execution of content
 - No live `/opt` access
 - No network
 - Does not modify locked baseline packaging
-- Reject ≠ vanish — records kept under `records/`
+- Reject ≠ vanish
+- Capability expands only via explicit `admission.json` version bump
 
-## Three kinds of truth
-| Decision | Meaning |
-|----------|---------|
-| accept | Understood enough for a future compile path |
-| reject | Deliberately kept out — record preserved |
-| unknown | Not understood — existence + evidence preserved |
+## Stages
+| Stage | Module | Proof |
+|-------|--------|-------|
+| 3A | `cast_net.py` | ingest + preserve accept/reject/unknown |
+| 3B | `reprocess.py` | no second cast; hash_ok; decision changes when capability grows |
+| 3C | `admission.json` + `emit.py` | durable admission; accept-only compile plan (data) |
 
-## Stage 3A — Ingest
+## Run
 ```bash
 python3 cast_net.py fixtures/
-ls records/accepted records/rejected records/unknown
-```
-
-## Stage 3B — Reprocess preserved pool
-```bash
 python3 reprocess.py
-# reads records/*/*.raw + metadata
-# re-classifies with current rules
-# writes records/reprocess/latest_report.json
+python3 emit.py
+# records/emit/manifest.json — plan_only, no execution
 ```
 
-No second cast. Hash integrity checked. Decision changes surface when classifier capability expands.
-
-## Proof shape
-- First reprocess with unchanged rules → `changed: 0`, all `hash_ok`
-- After admitting a new kind in-memory → prior UNKNOWN can become ACCEPT without re-reading the net
+## Durable capability expansion
+Edit `admission.json` (bump `version`, add a kind to `known_kinds`), then:
+```bash
+python3 reprocess.py   # same bytes, new decisions where applicable
+```
+No second cast required.
