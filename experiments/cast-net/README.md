@@ -1,41 +1,46 @@
-# Stage 3A / 3B / 3C — Cast-net compiler spine (offline)
+# Stage 3A–3D — Cast-net compiler spine (offline)
 
 ```
-input → identify → hash → classify → accept | reject | unknown
-                                         ↓
-                               RECORD PRESERVED (json + raw)
-                                         ↓
-                         reprocess.py  (admission.json versioned)
-                                         ↓
-                    emit.py  (ACCEPT only → manifest, no execution)
+CAST → INGEST → CLASSIFY → PRESERVE → REPROCESS
+         → capability (versioned) → RECLASSIFY → EMIT PLAN → STOP
 ```
+
+Bounded loop controller (`loop.py`):
+- max passes
+- unchanged-hash check
+- changed-record count
+- capability version
+- termination reason
+- final manifest
 
 ## Guardrails
-- No execution of content
-- No live `/opt` access
-- No network
-- Does not modify locked baseline packaging
-- Reject ≠ vanish
-- Capability expands only via explicit `admission.json` version bump
+- Evidence immutable (`.raw` never rewritten)
+- No recursive self-expansion of admission
+- No execution · no network · no live `/opt`
+- A loop may revisit evidence; it may never silently create authority
 
-## Stages
-| Stage | Module | Proof |
-|-------|--------|-------|
-| 3A | `cast_net.py` | ingest + preserve accept/reject/unknown |
-| 3B | `reprocess.py` | no second cast; hash_ok; decision changes when capability grows |
-| 3C | `admission.json` + `emit.py` | durable admission; accept-only compile plan (data) |
+## Stop conditions
+| Reason | Meaning |
+|--------|---------|
+| `no_classification_change` | Stable under current capability |
+| `capability_requires_human_admission` | Decisions differ from stored meta; human must bump `admission.json` |
+| `hash_mismatch` | Evidence integrity failed |
+| `max_passes` | Safety ceiling |
 
 ## Run
 ```bash
 python3 cast_net.py fixtures/
 python3 reprocess.py
 python3 emit.py
-# records/emit/manifest.json — plan_only, no execution
+python3 loop.py [max_passes]
+# records/loop/loop_report.json
+# records/loop/final_manifest.json  (plan_only)
 ```
 
-## Durable capability expansion
-Edit `admission.json` (bump `version`, add a kind to `known_kinds`), then:
-```bash
-python3 reprocess.py   # same bytes, new decisions where applicable
-```
-No second cast required.
+## Stages
+| Stage | Proof |
+|-------|-------|
+| 3A | ingest + preserve accept/reject/unknown |
+| 3B | reprocess without second cast |
+| 3C | versioned admission + accept-only emit |
+| 3D | bounded reclassification loop |
