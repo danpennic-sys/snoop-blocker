@@ -1,0 +1,5 @@
+{
+  "check_interval": 1.5,
+  "disrupt_mode": "freeze",
+  "note": "fixture for ACCEPT path"
+}

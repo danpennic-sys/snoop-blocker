@@ -1,0 +1,2 @@
+# rule
+plain offline text fixture for ACCEPT

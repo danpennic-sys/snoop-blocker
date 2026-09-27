@@ -5,3 +5,4 @@ __pycache__/
 *.log
 *.state
 .DS_Store
+experiments/cast-net/records/
