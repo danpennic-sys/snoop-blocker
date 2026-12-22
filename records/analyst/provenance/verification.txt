@@ -1,0 +1,11 @@
+test_cycle_detected (test_provenance_analyzer.T.test_cycle_detected) ... ok
+test_deterministic_and_immutable (test_provenance_analyzer.T.test_deterministic_and_immutable) ... ok
+test_gap_is_finding_not_reject (test_provenance_analyzer.T.test_gap_is_finding_not_reject) ... ok
+test_malformed_schema_rejected_source_preserved (test_provenance_analyzer.T.test_malformed_schema_rejected_source_preserved) ... ok
+test_unknown_field_requires_admission (test_provenance_analyzer.T.test_unknown_field_requires_admission) ... ok
+test_valid_positive_control (test_provenance_analyzer.T.test_valid_positive_control) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+OK
