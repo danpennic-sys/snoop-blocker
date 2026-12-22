@@ -1,0 +1,5 @@
+title = "gitleaks config"
+[extend]
+useDefault = true
+# No allowlist entries: no false positives found 2026-12-22 (gitleaks 8.24.3, no leaks).
+# Add narrow, justified allowlist entries only for proven false positives.
