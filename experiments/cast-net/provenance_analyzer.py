@@ -99,6 +99,9 @@ def analyze(rows: list[dict]) -> dict:
         if has_cycle(ident):
             cycles.append(ident)
 
+    identities = {r.get("identity") for r in rows if r.get("identity")}
+    dangling = []
+
     for r in sorted(rows, key=lambda x: x.get("identity") or ""):
         prov = r.get("provenance") or {}
         missing = [f for f in REQUIRED_FIELDS if not prov.get(f)]
@@ -106,6 +109,14 @@ def analyze(rows: list[dict]) -> dict:
             gaps.append({
                 "identity": r.get("identity"),
                 "missing": missing,
+                "meta_path": r.get("meta_path"),
+            })
+        parent = prov.get("parent")
+        parent_dangling = bool(parent) and parent not in identities
+        if parent_dangling:
+            dangling.append({
+                "identity": r.get("identity"),
+                "parent": parent,
                 "meta_path": r.get("meta_path"),
             })
         normalized.append({
@@ -119,6 +130,7 @@ def analyze(rows: list[dict]) -> dict:
             },
             "gap": bool(missing),
             "in_cycle": r.get("identity") in cycles,
+            "parent_dangling": parent_dangling,
         })
 
     return {
@@ -130,6 +142,8 @@ def analyze(rows: list[dict]) -> dict:
         "records_with_gaps": len(gaps),
         "cycle_count": len(cycles),
         "cycles": sorted(set(cycles)),
+        "dangling_parents": len(dangling),
+        "dangling": dangling,
         "gaps": gaps,
         "normalized": normalized,
         "contract": {
@@ -165,6 +179,10 @@ def main() -> int:
             print(f"    {g['identity']}: missing {g['missing']}")
     if report["cycles"]:
         print("  cycles:", ", ".join(report["cycles"]))
+    if report.get("dangling"):
+        print("  dangling parents:")
+        for d in report["dangling"][:10]:
+            print(f"    {d['identity']} -> {d['parent']}")
     print(f"report: {out.relative_to(ROOT)}")
     print("all source records retained")
     return 0
