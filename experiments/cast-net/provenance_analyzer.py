@@ -73,11 +73,32 @@ def load_records() -> list[dict]:
 def analyze(rows: list[dict]) -> dict:
     gaps = []
     normalized = []
-    by_identity = {r["identity"]: r for r in rows if r.get("identity")}
-
-    # Build parent edges for cycle detection (string parents only)
-    edges = defaultdict(list)
     type_errors = []
+    hash_mismatches = []
+    collisions = []
+
+    # Identity index: identity -> list of records (no last-wins)
+    by_identity: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        ident = r.get("identity")
+        if ident:
+            by_identity[ident].append(r)
+
+    # Collisions: same identity, different meta or hash
+    for ident, group in sorted(by_identity.items()):
+        if len(group) > 1:
+            hashes = {g.get("content_hash") for g in group}
+            paths = [g.get("meta_path") for g in group]
+            collisions.append({
+                "identity": ident,
+                "count": len(group),
+                "hashes": sorted(h for h in hashes if h),
+                "meta_paths": paths,
+                "ambiguous": len(hashes) > 1,
+            })
+
+    # Parent edges (string parents only)
+    edges = defaultdict(list)
     for r in rows:
         ident = r.get("identity")
         parent = (r.get("provenance") or {}).get("parent")
@@ -109,10 +130,10 @@ def analyze(rows: list[dict]) -> dict:
         if has_cycle(ident):
             cycles.append(ident)
 
-    identities = {r.get("identity") for r in rows if r.get("identity")}
+    identities = set(by_identity.keys())
     dangling = []
 
-    for r in sorted(rows, key=lambda x: x.get("identity") or ""):
+    for r in sorted(rows, key=lambda x: (x.get("identity") or "", x.get("meta_path") or "")):
         prov = r.get("provenance") or {}
         missing = [f for f in REQUIRED_FIELDS if not prov.get(f)]
         if missing:
@@ -130,6 +151,34 @@ def analyze(rows: list[dict]) -> dict:
                 "parent": parent,
                 "meta_path": r.get("meta_path"),
             })
+
+        # parent_hash verification (only when parent resolves uniquely)
+        parent_hash_ok = None
+        parent_hash_note = None
+        declared_ph = prov.get("parent_hash")
+        if parent_is_str and not parent_dangling:
+            parents = by_identity.get(parent, [])
+            if len(parents) == 1 and declared_ph:
+                actual = parents[0].get("content_hash")
+                parent_hash_ok = (actual == declared_ph)
+                if not parent_hash_ok:
+                    hash_mismatches.append({
+                        "identity": r.get("identity"),
+                        "parent": parent,
+                        "declared_parent_hash": declared_ph,
+                        "actual_parent_hash": actual,
+                        "meta_path": r.get("meta_path"),
+                    })
+                    parent_hash_note = "mismatch"
+                else:
+                    parent_hash_note = "ok"
+            elif len(parents) > 1 and declared_ph:
+                parent_hash_note = "ambiguous_parent"
+            elif declared_ph and parent_dangling:
+                parent_hash_note = "dangling"
+        elif declared_ph and parent_dangling:
+            parent_hash_note = "dangling"
+
         normalized.append({
             "identity": r.get("identity"),
             "content_hash": r.get("content_hash"),
@@ -142,13 +191,17 @@ def analyze(rows: list[dict]) -> dict:
             "gap": bool(missing),
             "in_cycle": r.get("identity") in cycles,
             "parent_dangling": parent_dangling,
+            "parent_hash_ok": parent_hash_ok,
+            "parent_hash_note": parent_hash_note,
+            "identity_collision": len(by_identity.get(r.get("identity") or "", [])) > 1,
+            "pool_source": "directory",
         })
 
     return {
         "module": "provenance_analyzer",
         "engine": "analyst",
         "generated_at": utc_now(),
-        "capability_note": "normalize + gap/cycle detect; no admission change",
+        "capability_note": "normalize + gap/cycle/hash/collision; no admission change",
         "total_records": len(rows),
         "records_with_gaps": len(gaps),
         "cycle_count": len(cycles),
@@ -156,6 +209,8 @@ def analyze(rows: list[dict]) -> dict:
         "dangling_parents": len(dangling),
         "dangling": dangling,
         "type_errors": type_errors,
+        "hash_mismatches": hash_mismatches,
+        "identity_collisions": collisions,
         "gaps": gaps,
         "normalized": normalized,
         "contract": {
@@ -199,6 +254,14 @@ def main() -> int:
         print("  type errors:")
         for te in report["type_errors"][:10]:
             print(f"    {te['identity']}: parent is {te['parent_type']}")
+    if report.get("hash_mismatches"):
+        print("  hash mismatches:")
+        for hm in report["hash_mismatches"][:10]:
+            print(f"    {hm['identity']} parent={hm['parent']} declared={hm['declared_parent_hash']} actual={hm['actual_parent_hash']}")
+    if report.get("identity_collisions"):
+        print("  identity collisions:")
+        for c in report["identity_collisions"][:10]:
+            print(f"    {c['identity']} count={c['count']} ambiguous={c['ambiguous']}")
     print(f"report: {out.relative_to(ROOT)}")
     print("all source records retained")
     return 0
