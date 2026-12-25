@@ -75,11 +75,21 @@ def analyze(rows: list[dict]) -> dict:
     normalized = []
     by_identity = {r["identity"]: r for r in rows if r.get("identity")}
 
-    # Build parent edges for cycle detection
+    # Build parent edges for cycle detection (string parents only)
     edges = defaultdict(list)
+    type_errors = []
     for r in rows:
         ident = r.get("identity")
         parent = (r.get("provenance") or {}).get("parent")
+        if parent is None or parent == "":
+            continue
+        if not isinstance(parent, str):
+            type_errors.append({
+                "identity": ident,
+                "parent_type": type(parent).__name__,
+                "meta_path": r.get("meta_path"),
+            })
+            continue
         if ident and parent:
             edges[ident].append(parent)
 
@@ -112,7 +122,8 @@ def analyze(rows: list[dict]) -> dict:
                 "meta_path": r.get("meta_path"),
             })
         parent = prov.get("parent")
-        parent_dangling = bool(parent) and parent not in identities
+        parent_is_str = isinstance(parent, str) and parent != ""
+        parent_dangling = parent_is_str and parent not in identities
         if parent_dangling:
             dangling.append({
                 "identity": r.get("identity"),
@@ -144,6 +155,7 @@ def analyze(rows: list[dict]) -> dict:
         "cycles": sorted(set(cycles)),
         "dangling_parents": len(dangling),
         "dangling": dangling,
+        "type_errors": type_errors,
         "gaps": gaps,
         "normalized": normalized,
         "contract": {
@@ -183,6 +195,10 @@ def main() -> int:
         print("  dangling parents:")
         for d in report["dangling"][:10]:
             print(f"    {d['identity']} -> {d['parent']}")
+    if report.get("type_errors"):
+        print("  type errors:")
+        for te in report["type_errors"][:10]:
+            print(f"    {te['identity']}: parent is {te['parent_type']}")
     print(f"report: {out.relative_to(ROOT)}")
     print("all source records retained")
     return 0
