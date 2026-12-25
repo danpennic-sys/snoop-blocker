@@ -22,6 +22,23 @@ OUT_DIR = RECORDS / "analyst" / "provenance"
 
 REQUIRED_FIELDS = ("source", "pool")
 OPTIONAL_FIELDS = ("ingested_at", "parent", "parent_hash", "origin")
+MAX_WALK = 256
+MAX_FIELD = 512
+
+def _clean_str(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s or len(s) > MAX_FIELD:
+        return None
+    if any(ord(c) < 32 for c in s):
+        return None
+    return s
+
+def _suspicious_source(src: str | None) -> bool:
+    if not src:
+        return False
+    return ".." in src or src.startswith("/") or "\\" in src
 
 
 def utc_now() -> str:
@@ -111,18 +128,32 @@ def analyze(rows: list[dict]) -> dict:
                 "meta_path": r.get("meta_path"),
             })
             continue
-        if ident and parent:
-            edges[ident].append(parent)
+        cleaned = _clean_str(parent)
+        if cleaned is None:
+            type_errors.append({
+                "identity": ident,
+                "parent_type": "invalid_string",
+                "meta_path": r.get("meta_path"),
+            })
+            continue
+        if ident and cleaned:
+            edges[ident].append(cleaned)
 
     def has_cycle(start: str) -> bool:
         seen = set()
         stack = [start]
+        steps = 0
         while stack:
+            if steps > MAX_WALK:
+                return True  # fail-closed: treat unbounded as cycle
+            steps += 1
             node = stack.pop()
             if node in seen:
                 return True
             seen.add(node)
-            stack.extend(edges.get(node, []))
+            for nxt in edges.get(node, []):
+                if isinstance(nxt, str):
+                    stack.append(nxt)
         return False
 
     cycles = []
@@ -195,6 +226,7 @@ def analyze(rows: list[dict]) -> dict:
             "parent_hash_note": parent_hash_note,
             "identity_collision": len(by_identity.get(r.get("identity") or "", [])) > 1,
             "pool_source": "directory",
+            "source_suspicious": _suspicious_source(prov.get("source") if isinstance(prov.get("source"), str) else None),
         })
 
     return {
@@ -213,6 +245,13 @@ def analyze(rows: list[dict]) -> dict:
         "identity_collisions": collisions,
         "gaps": gaps,
         "normalized": normalized,
+        "integrity": {
+            "max_walk": MAX_WALK,
+            "max_field": MAX_FIELD,
+            "fail_closed_unbounded": True,
+            "identity_index": "multi",
+            "pool_source": "directory",
+        },
         "contract": {
             "input": ["identity", "content_hash", "provenance", "payload/reference via meta"],
             "output": ["result", "evidence", "disposition=n/a", "reason", "derived_artifacts"],
