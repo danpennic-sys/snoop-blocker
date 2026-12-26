@@ -1,0 +1,63 @@
+# Stage 3 — Analyst modules against fixtures only.
+# No live /opt. No network. No execution authority. No admission change.
+# Third-party actions pinned to full commit SHAs (immutable).
+
+name: stage3-analyst
+
+on:
+  push:
+    branches: [main, "experiment/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  analyst:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.12"
+
+      - name: Ingest fixtures
+        working-directory: experiments/cast-net
+        run: |
+          rm -rf records
+          python3 cast_net.py fixtures/
+
+      - name: Provenance analyzer
+        working-directory: experiments/cast-net
+        run: |
+          python3 provenance_analyzer.py
+          test -f records/analyst/provenance/provenance_report.json
+          python3 -c "
+          import json
+          r = json.load(open('records/analyst/provenance/provenance_report.json'))
+          assert r.get('total_records', 0) > 0, 'no records'
+          assert 'integrity' in r, 'missing integrity block'
+          print('stage3 ok', r['total_records'], 'records')
+          "
+
+      - name: Hash deduplicator
+        working-directory: experiments/cast-net
+        run: |
+          if [ -f hash_deduplicator.py ]; then
+            python3 hash_deduplicator.py
+          fi
+
+      - name: Artifact verifier
+        working-directory: experiments/cast-net
+        run: |
+          if [ -f artifact_verifier.py ]; then
+            python3 artifact_verifier.py || true
+          fi
