@@ -120,22 +120,13 @@ Proof.
   destruct r as [id ch prov path]. destruct prov as [src pl par ph].
   simpl in *.
   destruct par as [p|]; destruct ph as [ph|]; try discriminate.
-  simpl in H.
-  remember (filter (fun x => String.eqb (identity x) p) store) as found eqn:Heq.
-  destruct found as [|parent_rec rest]; try discriminate.
-  destruct rest; try discriminate.
+  unfold parent_hash_ok in H. simpl in H.
+  destruct (filter (fun x => String.eqb (identity x) p) store) as [|parent_rec [|x rest]] eqn:Hfound; [discriminate| |discriminate].
   destruct (content_hash parent_rec) as [h|] eqn:Hh; try discriminate.
-  apply String.eqb_eq in H.
-  exists parent_rec. split.
-  - (* parent_rec is the unique match, hence in store *)
-    assert (In parent_rec (filter (fun x => String.eqb (identity x) p) store))
-      by (rewrite <- Heq; simpl; left; reflexivity).
-    apply filter_In in H0. tauto.
-  - split.
-    + (* identity equals p *)
-      assert (In parent_rec (filter (fun x => String.eqb (identity x) p) store))
-        by (rewrite <- Heq; simpl; left; reflexivity).
-      apply filter_In in H0. destruct H0 as [_ Heq_id].
-      apply String.eqb_eq in Heq_id. exact Heq_id.
-    + rewrite Hh. f_equal. exact H.
+  injection H as H. apply String.eqb_eq in H.
+  assert (Hin : In parent_rec (filter (fun x => String.eqb (identity x) p) store)).
+  { rewrite Hfound. simpl. left. reflexivity. }
+  apply filter_In in Hin. destruct Hin as [Hin_store Heq_id].
+  apply String.eqb_eq in Heq_id.
+  exists parent_rec. repeat split; assumption || (rewrite Hh; f_equal; exact H).
 Qed.
